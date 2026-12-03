@@ -3,6 +3,7 @@
   "displayName": "Positronic",
   "version": "0.1.0",
   "description": "Federated, polytemporal memory for Google Antigravity — local SQLite brains, lifecycle hooks, and CLI skills backed by positronic_ai.",
+  "logo": "assets/logo.svg",
   "author": {
     "name": "Shing Wong",
     "url": "https://positronic-ai.us"

@@ -1,11 +1,9 @@
 name: ci
 
-# Scaffold phase: manual dispatch only until src/ and package-lock.json land.
-# Once coding starts, uncomment push/pull_request below.
 on:
+  push: { branches: [main, beta] }
+  pull_request: {}
   workflow_dispatch: {}
-  # push: { branches: [main, beta] }
-  # pull_request: {}
 
 jobs:
   check:

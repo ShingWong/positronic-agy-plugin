@@ -11,9 +11,9 @@ This document specifies the architecture, component boundaries, lifecycle mappin
 
 - Provide a native Google Antigravity (AGY) plugin that works across Antigravity CLI (`agy`), Antigravity IDE, and Antigravity 2.0.
 - Match the operational guarantees and command surface of `positronic-opencode-plugin` and `positronic-claude-code-plugin`.
-- Delegate 100% of memory logic to `python3 -m positronic_ai <verb>` (PAI).
+- Delegate 100% of memory logic to `positronic_ai` (PAI) via a reliably resolved Python binary.
 - Ship compiled TypeScript hook handlers and the `positronic` CLI wrapper in `@shing.wong/positronic-agy-plugin` with zero runtime npm dependencies.
-- Pass `agy plugin validate . --strict` and Vitest unit/integration tests in CI.
+- Pass `agy plugin validate` and Vitest unit/integration tests in CI.
 
 ### Non-goals
 
@@ -28,7 +28,7 @@ This document specifies the architecture, component boundaries, lifecycle mappin
 | Plugin discovery | `opencode.jsonc` JS module (`dist/index.js`) | `.claude-plugin/plugin.json` | Root `plugin.json` (AGY native) |
 | Lifecycle hooks | In-process JS event handlers (`chat.message`, `session.compacted`) | `hooks/hooks.json` -> Bash scripts | Root `hooks.json` -> `node ./dist/hooks/*.js` |
 | Hook payload casing | JS objects | snake_case JSON stdin | **camelCase** JSON stdin/stdout |
-| Slash commands | 12 JS-registered `/positronic:*` palette entries | `commands/*.md` | `skills/<name>/SKILL.md` (AGY first-class slash commands) |
+| Slash commands | 12 JS-registered `/positronic:*` palette entries | `commands/*.md` | Curated `skills/<name>/SKILL.md` (5 skills) + CLI binary |
 | Always-on rules | Manual user `AGENTS.md` | `SessionStart` compact reminder | Bundled `rules/AGENTS.md` + `SessionStart` brief |
 | CLI wrapper | `dist/cli.js` (`positronic` bin) | Relies on PAI CLI | `dist/cli.js` (`positronic` bin, exact parity) |
 | Runtime npm deps | `@opencode-ai/plugin`, `zod` | None | None (Node built-ins only) |
@@ -37,56 +37,59 @@ This document specifies the architecture, component boundaries, lifecycle mappin
 
 ```text
 positronic-agy-plugin/
-  plugin.json                   # Native AGY manifest (already scaffolded)
+  plugin.json                   # Native AGY manifest at repo root (with assets/logo.svg)
   hooks.json                    # Root lifecycle hook definitions
+  assets/
+    logo.svg                    # Lightweight vector icon for plugin manifest
   rules/
-    AGENTS.md                   # Bundled always-on Positronic-First rule (already scaffolded)
+    AGENTS.md                   # Bundled always-on Positronic-First rule
   skills/
-    memory/SKILL.md             # Auto-discovered memory recall/ask/query skill
-    positronic-init/SKILL.md    # /positronic-init
-    positronic-info/SKILL.md    # /positronic-info
-    positronic-stats/SKILL.md   # /positronic-stats
-    positronic-config/SKILL.md  # /positronic-config
-    positronic-query/SKILL.md   # /positronic-query
+    memory/SKILL.md             # Core semantic skill (recall, ask, query)
     positronic-recall/SKILL.md  # /positronic-recall
     positronic-ask/SKILL.md     # /positronic-ask
-    positronic-prune/SKILL.md   # /positronic-prune
     positronic-consolidate/SKILL.md
-    positronic-brain-test/SKILL.md
-    positronic-llm-stat/SKILL.md
-    positronic-llm-setup/SKILL.md
-    positronic-update/SKILL.md
-    positronic-delete/SKILL.md
+    positronic-prune/SKILL.md
   src/
-    cli.ts                      # Thin `positronic <verb>` -> `python3 -m positronic_ai`
+    cli.ts                      # Thin `positronic <verb>` -> `<python> -m positronic_ai`
     lib/
-      pai.ts                    # spawnSync wrapper, timeouts, JSON parsing, fail-open helpers
+      pai.ts                    # Python binary resolution, spawnSync wrapper, JSON parsing
       project.ts                # Project root resolution + noise-dir guard
-      state.ts                  # Per-conversation dedup state in PLUGIN_DATA / cache
-      transcript.ts             # Read latest assistant message from AGY transcript.jsonl
-      marker.ts                 # Content-carrying consolidation marker composition
-      stdin.ts                  # Read stdin JSON safely + emit valid AGY hook JSON
+      state.ts                  # Per-conversation cursor & compaction watermark state
+      transcript.ts             # Backward 8 KB chunk reader, AGY JSONL parser, 50 ms retry
+      marker.ts                 # Consolidation marker composition + prune.log writer
+      stdin.ts                  # Safe stdin JSON reader + valid AGY hook JSON output
     hooks/
       session-start.ts          # SessionStart hook handler
-      pre-invocation.ts         # PreInvocation hook handler
+      pre-invocation.ts         # PreInvocation hook handler (spawns detached compaction)
       stop.ts                   # Stop hook handler
+      compact-worker.ts         # Detached background prune + consolidation worker
   tests/
+    pai.test.ts                 # Python resolution order & PAI wrapper tests
     cli.test.ts                 # CLI forwarding tests
     project.test.ts             # Project root resolution & noise-dir guard tests
-    transcript.test.ts          # Transcript JSONL extraction & 4000-char cap tests
+    state.test.ts               # Prompt dedup & post-compaction watermark tests
+    transcript.test.ts          # Backward 8 KB reader, partial JSON & 50 ms retry tests
+    marker.test.ts              # Consolidation marker composition & prune.log tests
     hooks.test.ts               # End-to-end hook stdin/stdout contract tests
-    marker.test.ts              # Consolidation marker composition tests
   docs/
     implementation-plan.md      # This plan
     commands.md                 # User command and skill reference
   install.sh                    # Global (~/.gemini/config/plugins/positronic) & workspace installer
 ```
 
-## 4. Hook lifecycle design (`hooks.json`)
+## 4. Runtime design and lifecycle hooks (`hooks.json`)
 
-All hooks run synchronously via Node (`node ./dist/hooks/<name>.js`), execute with working directory equal to `PLUGIN_ROOT`, receive camelCase JSON on `stdin`, and must always print valid JSON on `stdout` and exit `0`.
+All hooks run via Node (`node ./dist/hooks/<name>.js`), execute with working directory equal to `PLUGIN_ROOT`, receive camelCase JSON on `stdin`, and must always print valid JSON on `stdout` and exit `0`.
 
-### 4.1 Project root resolution (`src/lib/project.ts`)
+### 4.1 Python binary resolution (`src/lib/pai.ts`)
+
+Antigravity GUI and IDE sessions launched from desktop environments may not inherit a user shell's virtual environment or `PATH`. Every CLI and hook invocation resolves Python in strict priority order:
+
+1. `process.env.POSITRONIC_PYTHON` (when set and non-empty)
+2. `~/.local/share/positronic/venv/bin/python3` (when present and executable)
+3. `python3` (system default fallback)
+
+### 4.2 Project root resolution (`src/lib/project.ts`)
 
 Every hook resolves the project directory for PAI's `cwd` in strict priority order:
 
@@ -96,106 +99,107 @@ Every hook resolves the project directory for PAI's `cwd` in strict priority ord
 4. `~/.config/positronic/project` (first non-empty, non-comment absolute path line)
 5. Fallback to `payload.cwd` if no better directory exists
 
-A project without `.positronic/` must not silently borrow another project's brain. PAI handles uninitialized directories cleanly with empty/unavailable responses.
+A project without `.positronic/` must not silently borrow another project's brain.
 
-### 4.2 `SessionStart` (`dist/hooks/session-start.js`)
+### 4.3 Per-conversation state & compaction deduplication (`src/lib/state.ts`)
+
+State is stored per conversation under `${PLUGIN_DATA:-~/.cache/positronic/agy}/state/<sha256(conversationId)>.json` with atomic write-and-rename. It tracks:
+
+- `lastUserPromptHash`: SHA-256 of the last ingested `lastUserInput` (prevents duplicate ingests across multi-tool invocations within one turn).
+- `lastAssistantStepIndex` and `lastAssistantHash`: cursor for the latest ingested assistant response from `transcriptPath`.
+- `maxInitialNumSteps`: high-water mark of `initialNumSteps` observed in the current pre-compaction segment.
+- `compactionHandled`: checkpoint ID (`compactionCount` / watermark string) recorded when a step-drop boundary is detected.
+
+When a step drop occurs (`initialNumSteps < maxInitialNumSteps` above the drop threshold) and does not match an already-handled checkpoint:
+
+1. Mark `compactionHandled` for this boundary and increment the compaction epoch.
+2. Reset the baseline `maxInitialNumSteps = initialNumSteps` immediately so subsequent turns in the compacted session climb from the new baseline and do not re-trigger injection.
+3. Return a signal so `PreInvocation` emits the post-compaction recall-first `injectSteps` reminder **exactly once per compaction event**.
+
+### 4.4 `SessionStart` (`dist/hooks/session-start.js`)
 
 - **Trigger**: Fires once when a new AGY conversation begins.
 - **Behavior**:
   1. Resolve the project root from `payload.cwd` / `payload.workspacePaths`.
-  2. Call `python3 -m positronic_ai wake --json` (short timeout, e.g. 5 seconds).
-  3. If wake returns a brief, emit AGY `injectSteps` containing one `systemMessage`:
-     ```json
-     {
-       "injectSteps": [
-         {
-           "systemMessage": {
-             "systemMessage": "<concise wake brief>"
-           }
-         }
-       ]
-     }
-     ```
-  4. If the brain is not initialized or PAI is unavailable, return `{}` silently (do not pollute sessions that have not run `positronic init`).
+  2. Call `<python> -m positronic_ai wake --json` (5-second timeout).
+  3. If wake returns a brief, emit AGY `injectSteps` containing one `systemMessage`.
+  4. If the brain is not initialized or PAI is unavailable, return `{}` silently.
 - **Read-only invariant**: `SessionStart` never calls `ingest`, so injected wake text cannot loop back into stored memory.
 
-### 4.3 `PreInvocation` (`dist/hooks/pre-invocation.js`)
+### 4.5 `PreInvocation` (`dist/hooks/pre-invocation.js`) — non-blocking compaction
 
 - **Trigger**: Fires before every model call within a turn.
 - **Input fields used**: `conversationId`, `invocationNum`, `initialNumSteps`, `lastUserInput`, `cwd`, `workspacePaths`.
 - **Behavior**:
-  1. Skip if `lastUserInput` is empty or whitespace.
-  2. Load per-conversation cursor state from `${PLUGIN_DATA:-~/.cache/positronic/agy}/state/<conversationId>.json`.
-  3. **User turn deduplication**: Because `PreInvocation` fires before each model step in a multi-tool turn, hash `(lastUserInput)` and compare against the last ingested prompt hash for this `conversationId`. Only ingest when the user prompt changes.
-  4. Slice prompt to 4000 characters (matching `positronic-opencode-plugin`'s live-ingest cap) and call:
-     `python3 -m positronic_ai ingest <text> --arousal 0.5 --dedup --role user`
-  5. **Compaction detection (best-effort)**: Compare `initialNumSteps` against the previously recorded high-water mark for `conversationId`. If `initialNumSteps` drops sharply (indicating conversation compaction/truncation) and a compaction pass has not just run, trigger a background-safe `prune` + anchor/object consolidation marker (logging to `~/.cache/positronic/prune.log`), and optionally inject a one-time post-compaction brain-first reminder via `injectSteps`.
-  6. Always return `{}` (or `{ "injectSteps": [...] }` on post-compaction reminder) with empty `terminationBehavior`.
+  1. If `lastUserInput` is non-empty and its hash differs from `state.lastUserPromptHash`, slice to 4000 characters and ingest with `--arousal 0.5 --dedup --role user`.
+  2. Check for a step-drop compaction boundary via `state.ts`.
+  3. **Non-blocking compaction**: Never run `positronic_ai prune` or marker generation synchronously in `PreInvocation`. Instead, spawn the detached worker `dist/hooks/compact-worker.js` with `{ detached: true, stdio: "ignore" }` and call `.unref()`, logging output to `~/.cache/positronic/prune.log`.
+  4. Immediately emit the one-time post-compaction recall-first reminder via `injectSteps` (`systemMessage`), persist the reset baseline and `compactionHandled` watermark, and exit `0`.
 
-### 4.4 `Stop` (`dist/hooks/stop.js`)
+### 4.6 Defensive transcript reading (`src/lib/transcript.ts`) & `Stop` (`dist/hooks/stop.js`)
 
-- **Trigger**: Fires when the agent execution loop ends.
-- **Input fields used**: `conversationId`, `terminationReason`, `transcriptPath`, `continuationActive`, `cwd`, `workspacePaths`.
-- **Behavior**:
-  1. Skip if `terminationReason` is `USER_CANCELED` or `ERROR` with no new assistant output.
-  2. Read `transcriptPath` (JSONL) from the tail and extract the latest assistant response text not yet recorded in the conversation cursor state.
-  3. Slice to 4000 characters and call:
-     `python3 -m positronic_ai ingest <text> --arousal 0.5 --dedup --role assistant`
-  4. If no assistant message text is found on a normal `NO_TOOL_CALL` stop, fall back to:
-     `python3 -m positronic_ai consolidate "turn boundary" --arousal 0.2`
-  5. Persist the updated cursor state (last ingested line/id).
-  6. Always return `{}` (never return `"decision": "continue"`).
+Live AGY transcripts (`transcript.jsonl`) record steps as JSONL objects with `step_index`, `source`, `type`, `status`, and `content`:
+- Final assistant replies have `type: "PLANNER_RESPONSE"` (and `source: "MODEL"`) with a non-empty string `content`.
+- Tool results (`type: "GENERIC"`) and thinking-only tool calls (`tool_calls` without `content`) must be skipped.
+- Generic fallback records (`role: "assistant"`) are also supported for cross-surface compatibility.
 
-### 4.5 Compaction and pruning strategy
+Reading strategy in `src/lib/transcript.ts`:
+1. Read from the tail of `transcriptPath` in backward chunks (~8 KB per read) using file descriptor positional reads (`fs.readSync`) so large transcripts never load completely into memory.
+2. Gracefully ignore incomplete or trailing partial JSON lines caused by concurrent writes.
+3. If no newer assistant message (compared against `lastAssistantStepIndex` / `lastAssistantHash`) is found on the first pass, wait **50 ms** and retry **once** to handle flush latency before returning `null`.
+4. `Stop` slices extracted assistant text to 4000 characters and calls `positronic_ai ingest ... --arousal 0.5 --dedup --role assistant`. If retry still yields no message on a normal `NO_TOOL_CALL` stop, fall back to `positronic_ai consolidate "turn boundary" --arousal 0.2`. Always return `{}`.
 
-Because Antigravity currently exposes `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, and `Stop` (no dedicated `PreCompact` hook yet):
+### 4.7 Compaction and pruning strategy
 
-1. **Step-drop compaction detection** in `PreInvocation` triggers `positronic_ai prune --json` + a content-carrying consolidation marker composed from up to 4 recent anchors and 8 recent objects (matching `positronic-opencode-plugin` and `positronic-claude-code-plugin`).
+Because Antigravity does not currently expose a `PreCompact` hook:
+
+1. **Non-blocking step-drop compaction** in `PreInvocation` spawns detached `compact-worker.js`, which runs `positronic_ai prune --json` + a content-carrying consolidation marker composed from up to 4 recent anchors and 8 recent objects (logging to `~/.cache/positronic/prune.log`).
 2. **Explicit skills** (`/positronic-prune` and `/positronic-consolidate`) let the user or agent compact on demand.
-3. **PAI counter fallback** (`positronic config consolidate_every 300`, `positronic config prune_every 1000`) remains documented as an opt-in fallback for long sessions without compaction.
+3. **PAI counter fallback** (`positronic config consolidate_every 300`, `positronic config prune_every 1000`) remains documented as an opt-in fallback.
 
-## 5. Skills and slash commands
+## 5. Skill catalog budget & CLI delegation
 
-In Antigravity, every directory under `skills/<name>/SKILL.md` is both semantically discoverable by the agent and invocable as `/<name>` in chat.
+To avoid inflating the model's skill catalog on every turn, only 5 curated skills ship with the plugin:
 
-- `skills/memory/SKILL.md`: General Positronic-First retrieval workflow (`recall`, `recall --consolidation only`, `ask`, `query`).
-- Flat verb skills mirroring `positronic-opencode-plugin`:
-  - `positronic-init`, `positronic-info`, `positronic-stats`, `positronic-config`
-  - `positronic-recall`, `positronic-ask`, `positronic-query`
-  - `positronic-prune`, `positronic-consolidate`, `positronic-brain-test`
-  - `positronic-llm-stat`, `positronic-llm-setup`, `positronic-update`, `positronic-delete`
-- Each `SKILL.md` stays concise, uses lowercase hyphenated `name`, provides a clear third-person `description`, and delegates to `python3 -m positronic_ai <verb>` (or `positronic <verb>`).
+- `skills/memory/SKILL.md`: Core semantic memory skill (`recall`, `recall --consolidation only`, `ask`, `query`).
+- Dedicated slash-command skills for high-frequency actions:
+  - `skills/positronic-recall/SKILL.md`
+  - `skills/positronic-ask/SKILL.md`
+  - `skills/positronic-consolidate/SKILL.md`
+  - `skills/positronic-prune/SKILL.md`
+
+Setup and administrative verbs (`init`, `info`, `stats`, `config`, `query`, `brain-test`, `llm-stat`, `llm-setup`, `update`, `delete`) are delegated to the bundled `positronic <verb>` CLI binary (`dist/cli.js`).
 
 ## 6. Installation modes (`install.sh` and npm)
 
-1. **Git / one-line installer (`install.sh`)**:
-   - `--global` (default): clones/updates to `~/.local/share/positronic/positronic-agy-plugin`, runs `npm install && npm run build`, installs/checks `positronic-agent-interface`, and links into `~/.gemini/config/plugins/positronic`.
-   - `--project`: links or registers into `.agents/plugins/positronic` in the current project.
-   - Runs `agy plugin validate` and `node dist/cli.js info --json` to verify setup.
-2. **npm package (`@shing.wong/positronic-agy-plugin`)**:
-   - Ships prebuilt `dist/`, `plugin.json`, `hooks.json`, `rules/`, `skills/`, `docs/`, `install.sh`, `README.md`, `LICENSE`, and `CLA.md`.
-   - Provides the `positronic` CLI binary (`dist/cli.js`) with exact parity to `positronic-opencode-plugin`.
+1. **Root manifest (`plugin.json`)**: Kept at the repository root so `agy plugin install` works directly from the git URL. Published npm tarballs exclude contributor `AGENTS.md` via `.npmignore`, so packaged installs pass `agy plugin validate . --strict`.
+2. **Git / one-line installer (`install.sh`)**:
+   - `--global` (default): clones/updates to `~/.local/share/positronic/positronic-agy-plugin`, runs `npm install && npm run build`, checks/installs `positronic-agent-interface`, and links into `~/.gemini/config/plugins/positronic`.
+   - `--project`: links into `.agents/plugins/positronic` in the current project.
+3. **npm package (`@shing.wong/positronic-agy-plugin`)**:
+   - Ships `plugin.json`, `hooks.json`, `assets/logo.svg`, `rules/`, `skills/`, `dist/`, `docs/`, `install.sh`, `README.md`, `LICENSE`, and `CLA.md`.
 
 ## 7. Phased implementation roadmap
 
-### Phase 1 — Core utilities & CLI wrapper
+### Phase 1 — Core utilities & CLI wrapper (in progress)
+- Add `assets/logo.svg` and wire `"logo": "assets/logo.svg"` in `plugin.json`.
 - Install dev dependencies (`npm install`) and commit `package-lock.json`.
 - Enable `push`/`pull_request` triggers in `.github/workflows/ci.yml`.
 - Implement `src/cli.ts`, `src/lib/pai.ts`, `src/lib/project.ts`, `src/lib/stdin.ts`, `src/lib/state.ts`, `src/lib/transcript.ts`, `src/lib/marker.ts`.
-- Add unit tests for CLI forwarding, project root resolution, transcript parsing, and marker composition.
+- Add Vitest unit tests covering Python path resolution, CLI forwarding, project root resolution, post-compaction watermark deduplication, backward 8 KB transcript reading + partial-line handling + 50 ms retry, and marker composition.
 
 ### Phase 2 — AGY lifecycle hooks
-- Implement `src/hooks/session-start.ts`, `src/hooks/pre-invocation.ts`, and `src/hooks/stop.ts`.
+- Implement `src/hooks/session-start.ts`, `src/hooks/pre-invocation.ts`, `src/hooks/stop.ts`, and `src/hooks/compact-worker.ts`.
 - Add root `hooks.json` wiring `SessionStart`, `PreInvocation`, and `Stop` to `node ./dist/hooks/*.js`.
-- Add Vitest hook-contract tests feeding realistic AGY camelCase stdin payloads and asserting valid JSON stdout, dedup behavior, 4000-char cap, and fail-open exit 0.
+- Add Vitest hook-contract tests feeding realistic AGY camelCase stdin payloads and asserting valid JSON stdout, detached compaction spawn, once-per-compaction `injectSteps` dedup, 4000-char cap, and fail-open exit 0.
 
-### Phase 3 — Skills, docs, and installer
-- Author `skills/memory/SKILL.md` and the flat `skills/positronic-*/SKILL.md` skills.
+### Phase 3 — Curated skills, docs, and installer
+- Author `skills/memory/SKILL.md` plus `positronic-recall`, `positronic-ask`, `positronic-consolidate`, and `positronic-prune`.
 - Write `docs/commands.md` and `install.sh`.
-- Run `agy plugin validate . --strict` and live end-to-end verification in an AGY session against a temporary test brain.
+- Run `agy plugin validate .` and live end-to-end verification in an AGY session against a temporary test brain.
 
 ### Phase 4 — Release & npm trusted publishing (`v0.1.0`)
-- Configure the `SURE_SECURITY_TOKEN` secret on `ShingWong/positronic-agy-plugin` so `.github/workflows/ci-gate.yml` (`ShingWong/sure-ci-gate`, pinned SHA with `history: true`) runs the full private denylist check alongside the public structural leak rules.
+- Confirm `SURE_SECURITY_TOKEN` and `.github/workflows/ci-gate.yml` (`ShingWong/sure-ci-gate`) pass green on `main`.
 - Configure npm trusted publishing once (operator with 2FA):
   ```bash
   npm trust github @shing.wong/positronic-agy-plugin \
@@ -205,10 +209,3 @@ In Antigravity, every directory under `skills/<name>/SKILL.md` is both semantica
   ```
 - Tag and push `v0.1.0` to trigger `.github/workflows/publish.yml` (creates GitHub release and runs `npm stage publish --provenance --access public --tag latest`).
 - Approve the staged npm release (`npm stage approve <stage-id>`).
-
-## 8. Open items to confirm during Phase 1
-
-- Inspect live AGY `transcript.jsonl` record shapes across `agy` CLI, IDE, and App so `src/lib/transcript.ts` handles all assistant message formats cleanly.
-- Confirm whether to keep `plugin.json` at the repository root (allowing direct `agy plugin install` from the repo URL, with root `AGENTS.md` excluded from npm tarballs via `.npmignore`) or move the plugin bundle into a `plugin/` subfolder so `agy plugin validate ./plugin --strict` passes with zero warnings in the source checkout too.
-- Confirm whether to add an `assets/logo.svg` icon for `plugin.json` (flagged as an informational note by `agy plugin validate`).
-- Confirm whether to ship a single `positronic` skill with subcommand guidance or individual `positronic-*` skills for slash-command ergonomics (check skill budget and UX).

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Positronic logo">
+  <defs>
+    <linearGradient id="pos-ring" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="#0f172a"/>
+  <circle cx="64" cy="64" r="34" fill="none" stroke="url(#pos-ring)" stroke-width="5"/>
+  <ellipse cx="64" cy="64" rx="34" ry="15" transform="rotate(-35 64 64)" fill="none" stroke="#38bdf8" stroke-width="3.5" opacity="0.85"/>
+  <ellipse cx="64" cy="64" rx="34" ry="15" transform="rotate(35 64 64)" fill="none" stroke="#818cf8" stroke-width="3.5" opacity="0.85"/>
+  <circle cx="64" cy="64" r="9" fill="#f8fafc"/>
+  <circle cx="64" cy="64" r="4.5" fill="#38bdf8"/>
+  <circle cx="88" cy="40" r="4" fill="#38bdf8"/>
+  <circle cx="40" cy="88" r="4" fill="#818cf8"/>
+</svg>
