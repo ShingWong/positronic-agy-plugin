@@ -200,12 +200,8 @@ Setup and administrative verbs (`init`, `info`, `stats`, `config`, `query`, `bra
 
 ### Phase 4 — Release & npm trusted publishing (`v0.1.0`)
 - Confirm `SURE_SECURITY_TOKEN` and `.github/workflows/ci-gate.yml` (`ShingWong/sure-ci-gate`) pass green on `main`.
-- Configure npm trusted publishing once (operator with 2FA):
-  ```bash
-  npm trust github @shing.wong/positronic-agy-plugin \
-    --file publish.yml \
-    --repo ShingWong/positronic-agy-plugin \
-    --allow-publish --allow-stage-publish
-  ```
-- Tag and push `v0.1.0` to trigger `.github/workflows/publish.yml` (creates GitHub release and runs `npm stage publish --provenance --access public --tag latest`).
-- Approve the staged npm release (`npm stage approve <stage-id>`).
+- Configure npm OIDC trusted publishing once in the npmjs.com web UI under **Package Settings -> Trusted Publisher -> GitHub Actions**:
+  - Owner: `ShingWong`
+  - Repository: `positronic-agy-plugin`
+  - Workflow filename: `publish.yml`
+- Tag and push `v0.1.0` to trigger `.github/workflows/publish.yml` (creates the GitHub release and runs `npm publish --provenance --access public --tag latest`).

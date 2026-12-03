@@ -17,20 +17,18 @@ jobs:
       - uses: actions/checkout@v4
 
       # npm trusted publishing requires no cached registry credentials or tokens.
+      # Do NOT set registry-url here: setup-node would write an empty authToken
+      # into .npmrc and prevent OIDC token exchange.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      # `npm trust` and `npm stage` require npm 11+ (upgrading to npm@12 mirrors
-      # positronic-opencode-plugin and needs Node ^22.22.2).
-      - run: npm install -g npm@12
-      - name: Assert the staged-publish commands exist
+      # npm OIDC trusted publishing requires npm >= 11.5.1 (Node 22 bundles npm 10.x).
+      - name: Ensure npm 11+ for OIDC trusted publishing
         run: |
           set -euo pipefail
-          node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (!(a>22 || (a===22 && b>=22))) { console.error("Node " + process.versions.node + " predates npm 12 (needs ^22.22.2)"); process.exit(1); }'
-          npm stage --help >/dev/null 2>&1 || npm stage 2>&1 | grep -qi 'stage packages' \
-            || { echo "::error::npm lacks 'stage' — trusted publishing cannot run"; exit 1; }
-          echo "npm $(npm --version) on node $(node --version): stage publish available"
+          npm install -g npm@11
+          echo "npm $(npm --version) on node $(node --version)"
 
       # Mirror ci.yml: a release must build and pass tests against positronic_ai.
       - uses: actions/setup-python@v5
@@ -57,13 +55,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Trusted publishing via OIDC (no NPM_TOKEN secret).
-      # To enable, the operator runs once, authenticated with 2FA:
-      #   npm trust github @shing.wong/positronic-agy-plugin \
-      #     --file publish.yml \
-      #     --repo ShingWong/positronic-agy-plugin \
-      #     --allow-publish --allow-stage-publish
-      - name: Stage publish to npm
+      # Trusted publishing via GitHub Actions OIDC (no NPM_TOKEN secret).
+      # Configure once in the npmjs.com web UI under Package Settings -> Trusted Publisher:
+      #   Provider:          GitHub Actions
+      #   Owner:             ShingWong
+      #   Repository:        positronic-agy-plugin
+      #   Workflow filename: publish.yml
+      - name: Publish to npm
         run: >-
-          npm stage publish --provenance --access public
+          npm publish --provenance --access public
           --tag ${{ contains(github.ref_name, 'beta') && 'beta' || 'latest' }}
