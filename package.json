@@ -23,7 +23,7 @@
     "rules/",
     "skills/",
     "dist/",
-    "docs/",
+    "docs/commands.md",
     "install.sh",
     "README.md",
     "LICENSE",
