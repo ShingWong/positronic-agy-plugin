@@ -1,0 +1,30 @@
+name: ci
+
+# Scaffold phase: manual dispatch only until src/ and package-lock.json land.
+# Once coding starts, uncomment push/pull_request below.
+on:
+  workflow_dispatch: {}
+  # push: { branches: [main, beta] }
+  # pull_request: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      # Vitest suites and CLI smoke tests shell out to `python3 -m positronic_ai`,
+      # which carries memeng with it.
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/checkout@v4
+        with:
+          repository: ShingWong/positronic-agent-interface
+          path: positronic-agent-interface
+      - run: npm ci
+      - run: npm run build
+      - run: python -m pip install --upgrade pip
+      - run: pip install ./positronic-agent-interface
+      - run: npx vitest run
+      - run: node dist/cli.js info --json

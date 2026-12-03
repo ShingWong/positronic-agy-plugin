@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Block local brain databases and private state files from being pushed.
+blocked=$(git diff --cached --name-only 2>/dev/null | grep -E "(^|/)\.positronic/|memory\.db|\.db$|people\.json|index\.jsonl|datasets/" 2>/dev/null || true)
+if [ -n "$blocked" ]; then
+  echo "BLOCKED (private state filename):"
+  echo "$blocked"
+  exit 1
+fi
+exit 0

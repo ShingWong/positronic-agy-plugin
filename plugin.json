@@ -1,0 +1,20 @@
+{
+  "name": "positronic",
+  "displayName": "Positronic",
+  "version": "0.1.0",
+  "description": "Federated, polytemporal memory for Google Antigravity — local SQLite brains, lifecycle hooks, and CLI skills backed by positronic_ai.",
+  "author": {
+    "name": "Shing Wong",
+    "url": "https://positronic-ai.us"
+  },
+  "homepage": "https://positronic-ai.us",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ShingWong/positronic-agy-plugin"
+  },
+  "suggestedPrompts": [
+    "Recall prior decisions for this project from the positronic brain",
+    "Check positronic brain status and episode counts for this workspace",
+    "Initialize a local positronic brain for this project"
+  ]
+}

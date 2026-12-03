@@ -1,0 +1,69 @@
+name: publish
+
+# Tags only. A push to a branch must not reach this file, and the trigger is the
+# only thing standing between an ordinary main push and a release, so it stays
+# narrow: no branches, no workflow_dispatch.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # gh release create needs a writable token
+      id-token: write   # REQUIRED: the OIDC token npm exchanges for publish auth
+    steps:
+      - uses: actions/checkout@v4
+
+      # npm trusted publishing requires no cached registry credentials or tokens.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # `npm trust` and `npm stage` require npm 11+ (upgrading to npm@12 mirrors
+      # positronic-opencode-plugin and needs Node ^22.22.2).
+      - run: npm install -g npm@12
+      - name: Assert the staged-publish commands exist
+        run: |
+          set -euo pipefail
+          node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (!(a>22 || (a===22 && b>=22))) { console.error("Node " + process.versions.node + " predates npm 12 (needs ^22.22.2)"); process.exit(1); }'
+          npm stage --help >/dev/null 2>&1 || npm stage 2>&1 | grep -qi 'stage packages' \
+            || { echo "::error::npm lacks 'stage' — trusted publishing cannot run"; exit 1; }
+          echo "npm $(npm --version) on node $(node --version): stage publish available"
+
+      # Mirror ci.yml: a release must build and pass tests against positronic_ai.
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/checkout@v4
+        with:
+          repository: ShingWong/positronic-agent-interface
+          path: positronic-agent-interface
+      - run: npm ci
+      - run: npm run build
+      - run: python -m pip install --upgrade pip
+      - run: pip install ./positronic-agent-interface
+      - run: npx vitest run
+
+      # Idempotent GitHub release creation for the pushed tag.
+      - name: Create GitHub release
+        run: |
+          set -euo pipefail
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            echo "release ${{ github.ref_name }} already exists — leaving it as is"
+          else
+            gh release create "${{ github.ref_name }}" --generate-notes
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Trusted publishing via OIDC (no NPM_TOKEN secret).
+      # To enable, the operator runs once, authenticated with 2FA:
+      #   npm trust github @shing.wong/positronic-agy-plugin \
+      #     --file publish.yml \
+      #     --repo ShingWong/positronic-agy-plugin \
+      #     --allow-publish --allow-stage-publish
+      - name: Stage publish to npm
+        run: >-
+          npm stage publish --provenance --access public
+          --tag ${{ contains(github.ref_name, 'beta') && 'beta' || 'latest' }}

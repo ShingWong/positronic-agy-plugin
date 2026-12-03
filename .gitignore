@@ -1,0 +1,10 @@
+# PII firewall — never commit private brain state
+*.db
+.positronic/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+*.log
+*.tgz
+.npmrc

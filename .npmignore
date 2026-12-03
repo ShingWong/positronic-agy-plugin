@@ -1,0 +1,23 @@
+# PII firewall — adding .npmignore REPLACES the .gitignore fallback,
+# so the private-state patterns from .gitignore are repeated here
+# deliberately. Nothing from private brain state may ever ship.
+*.db
+.positronic/
+__pycache__/
+.pytest_cache/
+node_modules/
+*.log
+
+# package hygiene — ship runtime, AGY plugin bundle, user docs, and license only
+tests/
+docs/implementation-plan.md
+.github/
+.githooks/
+.security-gate.json
+AGENTS.md
+tsconfig.json
+vitest.config.ts
+package-lock.json
+.gitignore
+*.tgz
+.npmrc

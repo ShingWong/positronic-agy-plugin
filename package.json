@@ -1,0 +1,45 @@
+{
+  "name": "@shing.wong/positronic-agy-plugin",
+  "version": "0.1.0",
+  "description": "Polytemporal memory plugin for Google Antigravity (AGY) — native hooks, skills, rules, and CLI wrapper over positronic_ai",
+  "license": "AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "homepage": "https://positronic-ai.us",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShingWong/positronic-agy-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ShingWong/positronic-agy-plugin/issues"
+  },
+  "author": "Shing Wong",
+  "type": "module",
+  "bin": {
+    "positronic": "dist/cli.js"
+  },
+  "files": [
+    "plugin.json",
+    "hooks.json",
+    "rules/",
+    "skills/",
+    "dist/",
+    "docs/",
+    "install.sh",
+    "README.md",
+    "LICENSE",
+    "CLA.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "vitest run",
+    "validate": "agy plugin validate ."
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^1.6.0"
+  }
+}
