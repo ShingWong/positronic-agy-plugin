@@ -58,7 +58,7 @@ positronic stats --json
 | AGY Hook | Handler | Behavior |
 | --- | --- | --- |
 | `SessionStart` | `dist/hooks/session-start.js` | Read-only `wake --json`; injects startup brief via `injectSteps` when a brain is initialized. |
-| `PreInvocation` | `dist/hooks/pre-invocation.js` | Deduplicates and ingests `lastUserInput` (`--role user`, 4000-char cap). On step-drop compaction, spawns detached `dist/hooks/compact-worker.js` and emits a once-per-compaction recall reminder. |
+| `PreInvocation` | `dist/hooks/pre-invocation.js` | Deduplicates and ingests `lastUserInput` when `capture_user` is enabled (`--role user`, 4000-char cap). Honors `live: false`. On step-drop compaction, spawns detached `dist/hooks/compact-worker.js` and emits a once-per-compaction recall reminder. |
 | `Stop` | `dist/hooks/stop.js` | Reads `transcriptPath` backward in 8 KB chunks (tolerating partial JSON lines with a single 50 ms retry), ingests the latest `PLANNER_RESPONSE` (`--role assistant`), or writes a turn boundary on `NO_TOOL_CALL`. |
 
 All hooks fail open: errors return `{}` on stdout and exit `0` so Antigravity is never blocked.

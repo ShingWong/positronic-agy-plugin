@@ -26,6 +26,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type PaiJsonResult, type PaiRunOptions, runPaiJson } from "./pai.js";
+import { readBrainConfig } from "./project.js";
 
 export const MARKER_MAX_CHARS = 1000;
 export const DEFAULT_FALLBACK_MARKER = "session compacted";
@@ -128,6 +129,12 @@ export function runCompactionPass(opts: CompactionPassOptions = {}): CompactionP
   const execJson = opts.runJson ?? runPaiJson;
   const convLabel = opts.conversationId ? ` conv=${opts.conversationId}` : "";
 
+  const brainCfg = readBrainConfig(opts.cwd);
+  if (brainCfg?.live === false) {
+    appendPruneLog(`skip live=false${convLabel}`, opts);
+    return { pruned: false, consolidated: false, markerLength: 0 };
+  }
+
   const pruneRes = execJson<Record<string, unknown>>(["prune", "--json"], opts);
   appendPruneLog(
     `prune ok=${pruneRes.ok}${convLabel} summary=${JSON.stringify(pruneRes.data ?? {})}`,
@@ -140,7 +147,7 @@ export function runCompactionPass(opts: CompactionPassOptions = {}): CompactionP
   const marker = composeConsolidationMarker({ ...opts, fallback });
 
   const consolidateRes = execJson<Record<string, unknown>>(
-    ["consolidate", marker, "--arousal", "0.3", "--json"],
+    ["consolidate", `--text=${marker}`, "--arousal", "0.3", "--json"],
     opts,
   );
   appendPruneLog(

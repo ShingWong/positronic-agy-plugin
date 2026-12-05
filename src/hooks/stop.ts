@@ -22,9 +22,10 @@
 // along with this program. If not, see <https://gnu.org>.
 // =====================================================================
 
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { type PaiRunOptions, type PaiRunResult, runPai, truncateForIngest } from "../lib/pai.js";
-import { type ProjectRootOptions, resolveProjectRoot } from "../lib/project.js";
+import { type ProjectRootOptions, readBrainConfig, resolveProjectRoot } from "../lib/project.js";
 import {
   type StateDirOptions,
   loadConversationState,
@@ -82,7 +83,12 @@ export async function handleStop(
     return {};
   }
 
-  const conversationId = payload.conversationId?.trim() || "default";
+  const brainCfg = readBrainConfig(projectRoot);
+  if (brainCfg?.live === false) {
+    return {};
+  }
+
+  const conversationId = payload.conversationId?.trim() || `default:${projectRoot}`;
   const state = loadConversationState(conversationId, deps.stateOpts);
   const readLatest = deps.readTranscript ?? readLatestAssistantWithRetry;
   const execCommand = deps.runCommand ?? runPai;
@@ -95,17 +101,19 @@ export async function handleStop(
 
   if (latest) {
     const sliced = truncateForIngest(latest.text);
-    execCommand(["ingest", sliced, "--arousal", "0.5", "--dedup", "--role", "assistant"], {
+    const res = execCommand(["ingest", `--text=${sliced}`, "--arousal", "0.5", "--dedup", "--role", "assistant"], {
       ...deps.paiOpts,
       cwd: projectRoot,
       timeoutMs: deps.paiOpts?.timeoutMs ?? STOP_INGEST_TIMEOUT_MS,
     });
 
-    if (latest.stepIndex !== undefined) {
-      state.lastAssistantStepIndex = latest.stepIndex;
+    if (res.ok) {
+      if (latest.stepIndex !== undefined) {
+        state.lastAssistantStepIndex = latest.stepIndex;
+      }
+      state.lastAssistantHash = latest.hash;
+      saveConversationState(state, deps.stateOpts);
     }
-    state.lastAssistantHash = latest.hash;
-    saveConversationState(state, deps.stateOpts);
     return {};
   }
 
@@ -124,7 +132,11 @@ function isMainModule(): boolean {
   if (!process.argv[1]) {
     return false;
   }
-  return import.meta.url === pathToFileURL(process.argv[1]).href;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
 }
 
 if (isMainModule()) {

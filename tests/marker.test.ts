@@ -22,7 +22,7 @@
 // along with this program. If not, see <https://gnu.org>.
 // =====================================================================
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -127,5 +127,27 @@ describe("runCompactionPass", () => {
     const logText = readFileSync(logPath, "utf-8");
     expect(logText).toContain("prune ok=true conv=conv-7");
     expect(logText).toContain("consolidate ok=true conv=conv-7");
+  });
+
+  it("skips prune and consolidate when live: false in .positronic/config.json", () => {
+    const dir = makeTempDir();
+    mkdirSync(path.join(dir, ".positronic"), { recursive: true });
+    writeFileSync(
+      path.join(dir, ".positronic", "config.json"),
+      JSON.stringify({ live: false }),
+      "utf-8",
+    );
+    const calls: string[][] = [];
+    const result = runCompactionPass({
+      cwd: dir,
+      conversationId: "conv-off",
+      runJson: <T,>(args: string[]) => {
+        calls.push(args);
+        return okJson({ ok: true } as T);
+      },
+    });
+    expect(result.pruned).toBe(false);
+    expect(result.consolidated).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 });

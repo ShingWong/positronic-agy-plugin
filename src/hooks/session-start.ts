@@ -22,7 +22,8 @@
 // along with this program. If not, see <https://gnu.org>.
 // =====================================================================
 
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { type PaiJsonResult, type PaiRunOptions, runPaiJson } from "../lib/pai.js";
 import { type ProjectRootOptions, resolveProjectRoot } from "../lib/project.js";
 import { type AgyHookPayload, readStdinJson, writeHookOutput } from "../lib/stdin.js";
@@ -87,7 +88,11 @@ function isMainModule(): boolean {
   if (!process.argv[1]) {
     return false;
   }
-  return import.meta.url === pathToFileURL(process.argv[1]).href;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
 }
 
 if (isMainModule()) {

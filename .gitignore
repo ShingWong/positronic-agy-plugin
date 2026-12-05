@@ -1,5 +1,8 @@
 # PII firewall — never commit private brain state
 *.db
+*.db-wal
+*.db-shm
+.env
 .positronic/
 __pycache__/
 .pytest_cache/

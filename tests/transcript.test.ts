@@ -167,6 +167,29 @@ describe("readLatestAssistantFromTail", () => {
 
     expect(readLatestAssistantFromTail(transcriptPath, { afterStepIndex: 20 })).toBeNull();
   });
+
+  it("preserves multi-byte UTF-8 characters spanning an 8 KB chunk boundary", () => {
+    const dir = makeTempDir();
+    const transcriptPath = path.join(dir, "utf8-boundary.jsonl");
+    // Multi-byte UTF-8 glyphs repeated across >10 KB so a 64-byte chunk boundary splits codepoints.
+    const utf8Text = "記憶テスト—".repeat(120) + "END";
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        step_index: 7,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: utf8Text,
+      })}\n`,
+      "utf-8",
+    );
+
+    const found = readLatestAssistantFromTail(transcriptPath, { chunkSize: 64 });
+    expect(found?.stepIndex).toBe(7);
+    expect(found?.text).toBe(utf8Text);
+    expect(found?.text).not.toContain("\uFFFD");
+  });
 });
 
 describe("readLatestAssistantWithRetry", () => {

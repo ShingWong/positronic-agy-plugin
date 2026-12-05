@@ -180,20 +180,25 @@ export function readLatestAssistantFromTail(
       const bytesRead = readSync(fd, chunk, 0, toRead, position);
       const slice = bytesRead === toRead ? chunk : chunk.subarray(0, bytesRead);
       const combined = carry.length > 0 ? Buffer.concat([slice, carry]) : slice;
-      const text = combined.toString("utf-8");
-      const lines = text.split("\n");
 
-      // Preserve the oldest line fragment when we have not yet reached byte 0;
-      // it may be split across the preceding chunk boundary.
-      let startIdx = 0;
+      // Split on raw 0x0a newline bytes BEFORE UTF-8 decoding so multi-byte
+      // UTF-8 sequences split across the 8 KB chunk boundary are never corrupted.
+      let decodeBuf: Buffer;
       if (position > 0 && bytesScanned < maxBytesToScan) {
-        carry = Buffer.from(lines[0], "utf-8");
-        startIdx = 1;
+        const firstNl = combined.indexOf(0x0a);
+        if (firstNl === -1) {
+          carry = Buffer.from(combined);
+          continue;
+        }
+        carry = Buffer.from(combined.subarray(0, firstNl));
+        decodeBuf = combined.subarray(firstNl + 1);
       } else {
         carry = Buffer.alloc(0);
+        decodeBuf = combined;
       }
 
-      for (let i = lines.length - 1; i >= startIdx; i -= 1) {
+      const lines = decodeBuf.toString("utf-8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
         const line = lines[i].trim();
         if (!line) {
           continue;

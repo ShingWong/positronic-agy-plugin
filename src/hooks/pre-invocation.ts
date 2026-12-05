@@ -23,10 +23,10 @@
 // =====================================================================
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type PaiRunOptions, type PaiRunResult, runPai, truncateForIngest } from "../lib/pai.js";
-import { type ProjectRootOptions, resolveProjectRoot } from "../lib/project.js";
+import { type ProjectRootOptions, readBrainConfig, resolveProjectRoot } from "../lib/project.js";
 import {
   type StateDirOptions,
   checkAndRecordCompaction,
@@ -105,21 +105,33 @@ export function handlePreInvocation(
     { cwd: payload.cwd, workspacePaths: payload.workspacePaths },
     deps.projectOpts,
   );
-  const conversationId = payload.conversationId?.trim() || "default";
+  const brainCfg = readBrainConfig(projectRoot);
+  if (brainCfg?.live === false) {
+    return {};
+  }
+
+  const conversationId =
+    payload.conversationId?.trim() || (projectRoot ? `default:${projectRoot}` : "default");
   const state = loadConversationState(conversationId, deps.stateOpts);
   let stateDirty = false;
 
   const execCommand = deps.runCommand ?? runPai;
-  const promptCheck = checkAndRecordUserPrompt(state, payload.lastUserInput);
-  if (promptCheck.shouldIngest) {
-    stateDirty = true;
-    if (projectRoot) {
+  const allowUserCapture = brainCfg === null || brainCfg.capture_user === true;
+  if (allowUserCapture && projectRoot) {
+    const prevPromptHash = state.lastUserPromptHash;
+    const promptCheck = checkAndRecordUserPrompt(state, payload.lastUserInput);
+    if (promptCheck.shouldIngest) {
       const sliced = truncateForIngest(promptCheck.text);
-      execCommand(["ingest", sliced, "--arousal", "0.5", "--dedup", "--role", "user"], {
+      const res = execCommand(["ingest", `--text=${sliced}`, "--arousal", "0.5", "--dedup", "--role", "user"], {
         ...deps.paiOpts,
         cwd: projectRoot,
         timeoutMs: deps.paiOpts?.timeoutMs ?? PRE_INVOCATION_INGEST_TIMEOUT_MS,
       });
+      if (res.ok) {
+        stateDirty = true;
+      } else {
+        state.lastUserPromptHash = prevPromptHash;
+      }
     }
   }
 
@@ -161,7 +173,11 @@ function isMainModule(): boolean {
   if (!process.argv[1]) {
     return false;
   }
-  return import.meta.url === pathToFileURL(process.argv[1]).href;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
 }
 
 if (isMainModule()) {

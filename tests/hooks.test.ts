@@ -141,7 +141,8 @@ describe("handlePreInvocation", () => {
     expect(r1).toEqual({});
     expect(commands).toHaveLength(1);
     expect(commands[0][0]).toBe("ingest");
-    expect(commands[0][1]).toHaveLength(LIVE_INGEST_CHAR_CAP);
+    expect(commands[0][1].startsWith("--text=")).toBe(true);
+    expect(commands[0][1].slice("--text=".length)).toHaveLength(LIVE_INGEST_CHAR_CAP);
     expect(commands[0]).toContain("--role");
     expect(commands[0]).toContain("user");
     expect(compactions).toHaveLength(0);
@@ -210,6 +211,77 @@ describe("handlePreInvocation", () => {
     expect(r5).toEqual({});
     expect(compactions).toHaveLength(1);
   });
+
+  it("respects live: false and capture_user: false, passes --text=, and retries failed ingests", () => {
+    const root = makeTempDir();
+    const projectDir = path.join(root, "workspace");
+    const stateDir = path.join(root, "state");
+    mkdirSync(path.join(projectDir, ".positronic"), { recursive: true });
+
+    // live: false disables both ingest and compaction.
+    writeFileSync(
+      path.join(projectDir, ".positronic", "config.json"),
+      JSON.stringify({ live: false, capture_user: true }),
+      "utf-8",
+    );
+    const commands: string[][] = [];
+    const compactions: DetachCompactionRequest[] = [];
+    const baseDeps = {
+      stateOpts: { stateDir },
+      runCommand: (args: string[]) => {
+        commands.push(args);
+        return okRun();
+      },
+      spawnCompaction: (req: DetachCompactionRequest) => {
+        compactions.push(req);
+      },
+    };
+    handlePreInvocation(
+      { conversationId: "conv-live-off", cwd: projectDir, initialNumSteps: 20, lastUserInput: "hello" },
+      baseDeps,
+    );
+    expect(commands).toHaveLength(0);
+
+    // live: true, capture_user: false skips user prompt ingestion.
+    writeFileSync(
+      path.join(projectDir, ".positronic", "config.json"),
+      JSON.stringify({ live: true, capture_user: false }),
+      "utf-8",
+    );
+    handlePreInvocation(
+      { conversationId: "conv-cap-off", cwd: projectDir, initialNumSteps: 20, lastUserInput: "secret prompt" },
+      baseDeps,
+    );
+    expect(commands).toHaveLength(0);
+
+    // live: true, capture_user: true passes --text= (safe for leading --) and does not record hash on failure.
+    writeFileSync(
+      path.join(projectDir, ".positronic", "config.json"),
+      JSON.stringify({ live: true, capture_user: true }),
+      "utf-8",
+    );
+    let attempts = 0;
+    const retryDeps = {
+      stateOpts: { stateDir },
+      runCommand: (args: string[]) => {
+        commands.push(args);
+        attempts += 1;
+        return attempts === 1
+          ? { ok: false, status: 1, stdout: "", stderr: "transient" }
+          : okRun();
+      },
+    };
+    handlePreInvocation(
+      { conversationId: "conv-retry", cwd: projectDir, initialNumSteps: 1, lastUserInput: "--brain evil" },
+      retryDeps,
+    );
+    handlePreInvocation(
+      { conversationId: "conv-retry", cwd: projectDir, initialNumSteps: 2, lastUserInput: "--brain evil" },
+      retryDeps,
+    );
+    expect(attempts).toBe(2);
+    expect(commands[0][1]).toBe("--text=--brain evil");
+  });
 });
 
 describe("handleStop", () => {
@@ -262,7 +334,7 @@ describe("handleStop", () => {
     );
     expect(out1).toEqual({});
     expect(commands).toEqual([
-      ["ingest", "Assistant summary of Phase 2.", "--arousal", "0.5", "--dedup", "--role", "assistant"],
+      ["ingest", "--text=Assistant summary of Phase 2.", "--arousal", "0.5", "--dedup", "--role", "assistant"],
     ]);
 
     // Running Stop again with no new assistant step falls back to turn boundary on NO_TOOL_CALL.
@@ -298,6 +370,74 @@ describe("handleStop", () => {
     );
     expect(out).toEqual({});
     expect(commands).toHaveLength(0);
+  });
+
+  it("does not advance assistant cursor when ingest fails and honors live: false", async () => {
+    const root = makeTempDir();
+    const projectDir = path.join(root, "workspace");
+    const stateDir = path.join(root, "state");
+    const transcriptPath = path.join(root, "transcript.jsonl");
+    mkdirSync(path.join(projectDir, ".positronic"), { recursive: true });
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        step_index: 3,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: "--flag-like assistant reply",
+      })}\n`,
+      "utf-8",
+    );
+
+    // live: false skips stop completely.
+    writeFileSync(
+      path.join(projectDir, ".positronic", "config.json"),
+      JSON.stringify({ live: false }),
+      "utf-8",
+    );
+    const commands: string[][] = [];
+    await handleStop(
+      { conversationId: "conv-stop-live", cwd: projectDir, transcriptPath, terminationReason: "NO_TOOL_CALL" },
+      {
+        stateOpts: { stateDir },
+        transcriptOpts: { retryDelayMs: 5 },
+        runCommand: (args: string[]) => {
+          commands.push(args);
+          return okRun();
+        },
+      },
+    );
+    expect(commands).toHaveLength(0);
+
+    // live: true with first failure retries on second Stop.
+    writeFileSync(
+      path.join(projectDir, ".positronic", "config.json"),
+      JSON.stringify({ live: true }),
+      "utf-8",
+    );
+    let attempts = 0;
+    const retryDeps = {
+      stateOpts: { stateDir },
+      transcriptOpts: { retryDelayMs: 5 },
+      runCommand: (args: string[]) => {
+        commands.push(args);
+        attempts += 1;
+        return attempts === 1
+          ? { ok: false, status: 1, stdout: "", stderr: "locked" }
+          : okRun();
+      },
+    };
+    await handleStop(
+      { conversationId: "conv-stop-retry", cwd: projectDir, transcriptPath, terminationReason: "NO_TOOL_CALL" },
+      retryDeps,
+    );
+    await handleStop(
+      { conversationId: "conv-stop-retry", cwd: projectDir, transcriptPath, terminationReason: "NO_TOOL_CALL" },
+      retryDeps,
+    );
+    expect(attempts).toBe(2);
+    expect(commands[0][1]).toBe("--text=--flag-like assistant reply");
   });
 });
 

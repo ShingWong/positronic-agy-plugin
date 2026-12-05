@@ -76,8 +76,8 @@ resolve_python() {
     printf '%s\n' "$POSITRONIC_PYTHON"
     return
   fi
-  if [ -x "$HOME/.local/share/positronic/venv/bin/python3" ]; then
-    printf '%s\n' "$HOME/.local/share/positronic/venv/bin/python3"
+  if [ -x "$INSTALL_ROOT/venv/bin/python3" ]; then
+    printf '%s\n' "$INSTALL_ROOT/venv/bin/python3"
     return
   fi
   printf 'python3\n'
@@ -137,6 +137,9 @@ fi
 TARGET_LINK="$TARGET_PARENT/positronic"
 
 mkdir -p "$TARGET_PARENT"
+if [ -e "$TARGET_LINK" ] && [ ! -L "$TARGET_LINK" ]; then
+  die "$TARGET_LINK exists and is not a symlink; move or remove it before reinstalling"
+fi
 ln -sfn "$PLUGIN_DIR" "$TARGET_LINK"
 log "Linked plugin -> $TARGET_LINK"
 

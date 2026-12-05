@@ -77,6 +77,14 @@ describe.skipIf(!paiAvailable)("live PAI end-to-end hook lifecycle", () => {
     const initData = parsePaiJson<{ ok?: boolean }>(initRes.stdout);
     expect(initData?.ok).toBe(true);
 
+    // 1b. Explicitly enable capture_user (default is false in PAI).
+    const capRes = spawnSync(
+      process.execPath,
+      [path.resolve("dist/cli.js"), "config", "capture_user", "true", "--json"],
+      { cwd: projectDir, env, encoding: "utf-8" },
+    );
+    expect(capRes.status).toBe(0);
+
     // 2. PreInvocation ingests a user turn and sets high-water mark = 30.
     const pre1 = spawnSync(process.execPath, [path.resolve("dist/hooks/pre-invocation.js")], {
       input: JSON.stringify({

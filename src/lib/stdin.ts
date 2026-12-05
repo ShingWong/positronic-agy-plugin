@@ -22,7 +22,26 @@
 // along with this program. If not, see <https://gnu.org>.
 // =====================================================================
 
-import { readFileSync } from "node:fs";
+import { readSync } from "node:fs";
+
+function readAllStdin(): string {
+  const chunks: Buffer[] = [];
+  const buf = Buffer.allocUnsafe(8192);
+  for (;;) {
+    try {
+      const n = readSync(0, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "EAGAIN" || code === "EINTR") {
+        continue;
+      }
+      throw err;
+    }
+  }
+  return Buffer.concat(chunks).toString("utf-8");
+}
 
 export interface AgyHookPayload {
   conversationId?: string;
@@ -48,13 +67,13 @@ export interface AgyHookPayload {
  */
 export function readStdinJson<T = AgyHookPayload>(rawInput?: string): T | null {
   try {
-    const text = rawInput !== undefined ? rawInput : readFileSync(0, "utf-8");
+    const text = rawInput !== undefined ? rawInput : readAllStdin();
     const trimmed = text.trim();
     if (!trimmed) {
       return null;
     }
     const parsed = JSON.parse(trimmed);
-    if (parsed && typeof parsed === "object") {
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as T;
     }
     return null;

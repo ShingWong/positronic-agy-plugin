@@ -148,18 +148,34 @@ export function resolveProjectRoot(
     return fileProject;
   }
 
-  if (cwdResolved && exists(cwdResolved)) {
-    return cwdResolved;
-  }
+  return undefined;
+}
 
-  if (Array.isArray(input.workspacePaths)) {
-    for (const candidate of input.workspacePaths) {
-      const resolved = normalizeDir(candidate);
-      if (resolved && exists(resolved)) {
-        return resolved;
-      }
+export interface BrainConfigFlags {
+  live?: boolean;
+  capture_user?: boolean;
+}
+
+/**
+ * Synchronously read `.positronic/config.json` flags (`live`, `capture_user`)
+ * for a project root, or return null when no config file exists.
+ */
+export function readBrainConfig(projectRoot: string | undefined): BrainConfigFlags | null {
+  if (!projectRoot) {
+    return null;
+  }
+  const cfgPath = path.join(projectRoot, ".positronic", "config.json");
+  try {
+    const raw = readFileSync(cfgPath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return {
+        live: typeof parsed.live === "boolean" ? parsed.live : undefined,
+        capture_user: typeof parsed.capture_user === "boolean" ? parsed.capture_user : undefined,
+      };
     }
+  } catch {
+    // Missing or unreadable config.json -> caller treats as unconfigured.
   }
-
-  return cwdResolved ?? undefined;
+  return null;
 }

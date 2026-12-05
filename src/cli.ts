@@ -58,11 +58,9 @@ if (argv.length === 0) {
 // Thin delegating wrapper: forward every verb to PAI (`<python> -m positronic_ai`).
 const pythonBin = resolvePython();
 const r = spawnSync(pythonBin, ["-m", "positronic_ai", ...argv], {
-  encoding: "utf-8",
+  stdio: "inherit",
   timeout: 60000,
 });
-if (r.stdout) process.stdout.write(r.stdout);
-if (r.stderr) process.stderr.write(r.stderr);
 if (r.error) {
   process.stderr.write(`positronic: failed to launch ${pythonBin}: ${r.error.message}\n`);
   process.exit(1);

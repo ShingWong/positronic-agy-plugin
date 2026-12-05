@@ -22,7 +22,8 @@
 // along with this program. If not, see <https://gnu.org>.
 // =====================================================================
 
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendPruneLog, runCompactionPass } from "../lib/marker.js";
 
 export interface CompactWorkerArgs {
@@ -68,7 +69,11 @@ function isMainModule(): boolean {
   if (!process.argv[1]) {
     return false;
   }
-  return import.meta.url === pathToFileURL(process.argv[1]).href;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
 }
 
 if (isMainModule()) {

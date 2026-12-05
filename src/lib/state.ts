@@ -22,7 +22,7 @@
 // along with this program. If not, see <https://gnu.org>.
 // =====================================================================
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -115,7 +115,7 @@ export function saveConversationState(
 ): void {
   const dir = opts.stateDir ?? getStateDir(opts);
   const filePath = getStateFilePath(state.conversationId, dir);
-  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     mkdirSync(dir, { recursive: true });
     const nextState: ConversationState = {
@@ -192,9 +192,10 @@ export function checkAndRecordCompaction(
 
   state.compactionCount = nextEpoch;
   state.compactionHandled = checkpointId;
-  // Reset baseline to the compacted step count so subsequent turns climb cleanly
-  // without re-triggering the post-compaction reminder.
+  // Reset baseline to the compacted step count and clear lastAssistantStepIndex
+  // so post-compaction assistant turns (whose step index restarts low) are not skipped.
   state.maxInitialNumSteps = initialNumSteps;
+  state.lastAssistantStepIndex = undefined;
 
   return {
     detected: true,

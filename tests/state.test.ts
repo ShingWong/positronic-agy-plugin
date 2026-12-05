@@ -27,6 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  type ConversationState,
   checkAndRecordCompaction,
   checkAndRecordUserPrompt,
   getStateDir,
@@ -95,7 +96,7 @@ describe("checkAndRecordUserPrompt", () => {
 
 describe("checkAndRecordCompaction", () => {
   it("fires exactly once per compaction boundary and resets the baseline", () => {
-    const state = { conversationId: "conv-3" };
+    const state: ConversationState = { conversationId: "conv-3" };
 
     // Normal climbing steps do not trigger compaction.
     expect(checkAndRecordCompaction(state, 5).detected).toBe(false);
@@ -107,6 +108,7 @@ describe("checkAndRecordCompaction", () => {
     expect(checkAndRecordCompaction(state, 39).detected).toBe(false);
 
     // Compaction drops steps from 40 to 6 -> fires once, records watermark, resets baseline.
+    state.lastAssistantStepIndex = 38;
     const compacted = checkAndRecordCompaction(state, 6);
     expect(compacted).toEqual({
       detected: true,
@@ -116,6 +118,7 @@ describe("checkAndRecordCompaction", () => {
     expect(state.compactionHandled).toBe("c1:40->6");
     expect(state.compactionCount).toBe(1);
     expect(state.maxInitialNumSteps).toBe(6);
+    expect(state.lastAssistantStepIndex).toBeUndefined();
 
     // Subsequent invocations in the compacted session must NOT re-trigger injection.
     expect(checkAndRecordCompaction(state, 6).detected).toBe(false);
